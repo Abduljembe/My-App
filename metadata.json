@@ -1,0 +1,6 @@
+{
+  "name": "MY app",
+  "description": "Kenya personal finance, M-Pesa wealth manager, and pro trading signal cockpit",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

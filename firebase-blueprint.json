@@ -1,0 +1,203 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile, workspace preferences, emergency fund config, and profit bridge settings.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching document ID" },
+        "email": { "type": "string", "description": "Authenticated email address" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "currency": { "type": "string", "enum": ["KES", "USD", "EUR", "GBP", "TZS", "UGX"] },
+        "currentPeriod": { "type": "string", "description": "Active YYYY-MM period" },
+        "workspaceMode": { "type": "string", "enum": ["ALL", "FINANCE", "TRADING"] },
+        "experienceMode": { "type": "string", "enum": ["FOCUSED", "PRO"] },
+        "emergencyTargetMonths": { "type": "integer", "description": "Target emergency runway months (3-12)" },
+        "emergencySavedKes": { "type": "number", "description": "Current emergency reserve in KES" },
+        "paperBalanceUsd": { "type": "number", "description": "Paper trading equity in USD" },
+        "propDrawdownLimitPct": { "type": "number", "description": "Prop firm daily drawdown limit percent" },
+        "bridgeEnabled": { "type": "boolean", "description": "Whether Wealth Profit Bridge auto-routes profits" },
+        "bridgePct": { "type": "number", "description": "Percentage of trading profit routed to wealth goals" },
+        "backendUrl": { "type": "string", "description": "Optional custom Express server base URL" },
+        "photoUrl": { "type": "string", "description": "Optional profile avatar URL" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": [
+        "uid", "email", "displayName", "currency", "currentPeriod",
+        "workspaceMode", "experienceMode", "emergencyTargetMonths",
+        "emergencySavedKes", "paperBalanceUsd", "propDrawdownLimitPct",
+        "bridgeEnabled", "bridgePct", "createdAt", "updatedAt"
+      ]
+    },
+    "FinanceTransaction": {
+      "title": "FinanceTransaction",
+      "description": "Income, expense, M-Pesa receipt, or inter-wallet transfer record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "txType": { "type": "string", "enum": ["INCOME", "EXPENSE", "TRANSFER"] },
+        "title": { "type": "string" },
+        "amount": { "type": "number" },
+        "fee": { "type": "number" },
+        "currency": { "type": "string", "enum": ["KES", "USD", "EUR", "GBP", "TZS", "UGX"] },
+        "category": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "period": { "type": "string" },
+        "recurring": { "type": "boolean" },
+        "bucket": { "type": "string", "enum": ["NEEDS", "WANTS", "SAVINGS"] },
+        "mpesaRef": { "type": "string" },
+        "counterparty": { "type": "string" },
+        "walletId": { "type": "string" },
+        "targetWalletId": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "txType", "title", "amount", "fee", "currency",
+        "category", "paymentMethod", "period", "recurring", "bucket",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "WalletOrBill": {
+      "title": "WalletOrBill",
+      "description": "Financial wallet (M-Pesa, Bank, SACCO FOSA, Cash, Crypto) or recurring bill reminder.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "itemKind": { "type": "string", "enum": ["WALLET", "BILL"] },
+        "title": { "type": "string" },
+        "institution": { "type": "string" },
+        "accountType": { "type": "string" },
+        "balance": { "type": "number" },
+        "currency": { "type": "string" },
+        "dueDay": { "type": "integer" },
+        "paid": { "type": "boolean" },
+        "paybillNumber": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "itemKind", "title", "institution", "accountType",
+        "balance", "currency", "dueDay", "paid", "createdAt", "updatedAt"
+      ]
+    },
+    "WealthItem": {
+      "title": "WealthItem",
+      "description": "Budget, Savings Goal, Investment (MMF/SACCO/NSE/T-Bill), Debt, or Chama group.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "itemKind": { "type": "string", "enum": ["BUDGET", "GOAL", "INVESTMENT", "DEBT", "CHAMA"] },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "currentAmount": { "type": "number" },
+        "targetAmount": { "type": "number" },
+        "ratePercent": { "type": "number" },
+        "period": { "type": "string" },
+        "scheduleNote": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "itemKind", "title", "category", "currentAmount",
+        "targetAmount", "ratePercent", "period", "scheduleNote", "createdAt", "updatedAt"
+      ]
+    },
+    "TrackedSignal": {
+      "title": "TrackedSignal",
+      "description": "Verified trading setup logged to the 24/7 Signal Scorecard.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "pair": { "type": "string" },
+        "timeframe": { "type": "string" },
+        "direction": { "type": "string", "enum": ["STRONG_BUY", "BUY", "SELL", "STRONG_SELL"] },
+        "grade": { "type": "string", "enum": ["A+", "A", "B", "C"] },
+        "entryPrice": { "type": "number" },
+        "stopLoss": { "type": "number" },
+        "tp1": { "type": "number" },
+        "tp2": { "type": "number" },
+        "confidence": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "TP1_HIT", "TP2_HIT", "STOPPED_OUT", "EXPIRED"] },
+        "feedSource": { "type": "string", "enum": ["TV_LIVE", "LIVE_OHLCV", "FALLBACK"] },
+        "realizedR": { "type": "number" },
+        "session": { "type": "string" },
+        "rationale": { "type": "string" },
+        "archetype": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "pair", "timeframe", "direction", "grade", "entryPrice",
+        "stopLoss", "tp1", "tp2", "confidence", "status", "feedSource",
+        "realizedR", "session", "createdAt", "updatedAt"
+      ]
+    },
+    "TradeOrBot": {
+      "title": "TradeOrBot",
+      "description": "Paper/Prop journal trade or algorithmic trading bot configuration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "recordKind": { "type": "string", "enum": ["TRADE", "BOT"] },
+        "pair": { "type": "string" },
+        "side": { "type": "string", "enum": ["BUY", "SELL"] },
+        "lotSize": { "type": "number" },
+        "entryPrice": { "type": "number" },
+        "stopLoss": { "type": "number" },
+        "tp1": { "type": "number" },
+        "tp2": { "type": "number" },
+        "closePrice": { "type": "number" },
+        "status": { "type": "string", "enum": ["OPEN", "BREAKEVEN", "CLOSED", "BOT_ACTIVE", "BOT_PAUSED"] },
+        "pnlUsd": { "type": "number" },
+        "pnlKes": { "type": "number" },
+        "routedToWealthKes": { "type": "number" },
+        "accountMode": { "type": "string", "enum": ["PAPER", "PROP_CHALLENGE"] },
+        "timeframe": { "type": "string" },
+        "riskPercent": { "type": "number" },
+        "maxDrawdownPercent": { "type": "number" },
+        "botName": { "type": "string" },
+        "archetype": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "recordKind", "pair", "side", "lotSize", "entryPrice",
+        "stopLoss", "tp1", "tp2", "closePrice", "status", "pnlUsd", "pnlKes",
+        "routedToWealthKes", "accountMode", "timeframe", "riskPercent",
+        "maxDrawdownPercent", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Authenticated user profile and cockpit settings"
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": "FinanceTransaction",
+      "description": "User-scoped income, expense, M-Pesa, and transfer transactions"
+    },
+    "/users/{userId}/wallets/{walletId}": {
+      "schema": "WalletOrBill",
+      "description": "User-scoped wallets and recurring bills"
+    },
+    "/users/{userId}/wealth/{wealthId}": {
+      "schema": "WealthItem",
+      "description": "User-scoped budgets, goals, investments, debts, and chamas"
+    },
+    "/users/{userId}/signals/{signalId}": {
+      "schema": "TrackedSignal",
+      "description": "User-scoped tracked trading signal setups and outcomes"
+    },
+    "/users/{userId}/trades/{tradeId}": {
+      "schema": "TradeOrBot",
+      "description": "User-scoped paper/prop trades and algorithmic bot configurations"
+    }
+  }
+}

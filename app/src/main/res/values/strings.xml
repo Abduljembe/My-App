@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">MY app</string>
+    <string name="tagline_cockpit">Kenya Wealth &amp; Institutional Trading Cockpit</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out_label">Sign out</string>
+    <string name="error_sign_in_config">Google Sign-In configuration missing.</string>
+    <string name="error_sign_in_cancelled">Sign-in was dismissed. Tap to try again.</string>
+    <string name="nav_dashboard">Overview</string>
+    <string name="nav_markets">Signals</string>
+    <string name="nav_finance">Finance</string>
+    <string name="nav_trading">Bots &amp; Prop</string>
+    <string name="nav_tools">Copilot</string>
+    <string name="mpesa_parser_hint">Paste Safaricom M-Pesa confirmation SMS here…</string>
+    <string name="biometric_unlock_title">Unlock MY app Vault</string>
+    <string name="biometric_unlock_subtitle">Verify identity to access wallets and live trading tools</string>
+</resources>

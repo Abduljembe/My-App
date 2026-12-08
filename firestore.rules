@@ -1,0 +1,352 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidCurrency(c) {
+      return c in ['KES', 'USD', 'EUR', 'GBP', 'TZS', 'UGX'];
+    }
+
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() <= 200 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             isValidCurrency(data.currency) &&
+             data.currentPeriod is string && data.currentPeriod.size() >= 4 && data.currentPeriod.size() <= 20 &&
+             data.workspaceMode in ['ALL', 'FINANCE', 'TRADING'] &&
+             data.experienceMode in ['FOCUSED', 'PRO'] &&
+             data.emergencyTargetMonths is int && data.emergencyTargetMonths >= 1 && data.emergencyTargetMonths <= 24 &&
+             data.emergencySavedKes is number && data.emergencySavedKes >= 0 &&
+             data.paperBalanceUsd is number && data.paperBalanceUsd >= 0 &&
+             data.propDrawdownLimitPct is number && data.propDrawdownLimitPct > 0 && data.propDrawdownLimitPct <= 50 &&
+             data.bridgeEnabled is bool &&
+             data.bridgePct is number && data.bridgePct >= 0 && data.bridgePct <= 100 &&
+             (!('backendUrl' in data) || (data.backendUrl is string && data.backendUrl.size() <= 300)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500));
+    }
+
+    function isValidTransaction(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.txType in ['INCOME', 'EXPENSE', 'TRANSFER'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.amount is number && data.amount >= 0 && data.amount <= 1000000000 &&
+             data.fee is number && data.fee >= 0 && data.fee <= 10000000 &&
+             isValidCurrency(data.currency) &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40 &&
+             data.period is string && data.period.size() >= 4 && data.period.size() <= 20 &&
+             data.recurring is bool &&
+             data.bucket in ['NEEDS', 'WANTS', 'SAVINGS'] &&
+             (!('mpesaRef' in data) || (data.mpesaRef is string && data.mpesaRef.size() <= 40)) &&
+             (!('counterparty' in data) || (data.counterparty is string && data.counterparty.size() <= 100)) &&
+             (!('walletId' in data) || (data.walletId is string && data.walletId.size() <= 128)) &&
+             (!('targetWalletId' in data) || (data.targetWalletId is string && data.targetWalletId.size() <= 128)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500));
+    }
+
+    function isValidWalletOrBill(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.itemKind in ['WALLET', 'BILL'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.institution is string && data.institution.size() <= 80 &&
+             data.accountType is string && data.accountType.size() >= 1 && data.accountType.size() <= 40 &&
+             data.balance is number && data.balance >= -1000000000 && data.balance <= 1000000000 &&
+             isValidCurrency(data.currency) &&
+             data.dueDay is int && data.dueDay >= 0 && data.dueDay <= 31 &&
+             data.paid is bool &&
+             (!('paybillNumber' in data) || (data.paybillNumber is string && data.paybillNumber.size() <= 40)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500));
+    }
+
+    function isValidWealthItem(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.itemKind in ['BUDGET', 'GOAL', 'INVESTMENT', 'DEBT', 'CHAMA'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.currentAmount is number && data.currentAmount >= 0 && data.currentAmount <= 1000000000 &&
+             data.targetAmount is number && data.targetAmount >= 0 && data.targetAmount <= 1000000000 &&
+             data.ratePercent is number && data.ratePercent >= 0 && data.ratePercent <= 500 &&
+             data.period is string && data.period.size() <= 20 &&
+             data.scheduleNote is string && data.scheduleNote.size() <= 100 &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500));
+    }
+
+    function isValidSignal(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.pair is string && data.pair.size() >= 3 && data.pair.size() <= 24 &&
+             data.timeframe is string && data.timeframe.size() >= 2 && data.timeframe.size() <= 10 &&
+             data.direction in ['STRONG_BUY', 'BUY', 'SELL', 'STRONG_SELL'] &&
+             data.grade in ['A+', 'A', 'B', 'C'] &&
+             data.entryPrice is number && data.entryPrice > 0 &&
+             data.stopLoss is number && data.stopLoss > 0 &&
+             data.tp1 is number && data.tp1 > 0 &&
+             data.tp2 is number && data.tp2 > 0 &&
+             data.confidence is int && data.confidence >= 0 && data.confidence <= 100 &&
+             data.status in ['ACTIVE', 'TP1_HIT', 'TP2_HIT', 'STOPPED_OUT', 'EXPIRED'] &&
+             data.feedSource in ['TV_LIVE', 'LIVE_OHLCV', 'FALLBACK'] &&
+             data.realizedR is number && data.realizedR >= -10 && data.realizedR <= 20 &&
+             data.session is string && data.session.size() >= 1 && data.session.size() <= 40 &&
+             (!('rationale' in data) || (data.rationale is string && data.rationale.size() <= 500)) &&
+             (!('archetype' in data) || (data.archetype is string && data.archetype.size() <= 60));
+    }
+
+    function isValidTradeOrBot(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.recordKind in ['TRADE', 'BOT'] &&
+             data.pair is string && data.pair.size() >= 3 && data.pair.size() <= 24 &&
+             data.side in ['BUY', 'SELL'] &&
+             data.lotSize is number && data.lotSize >= 0 && data.lotSize <= 1000 &&
+             data.entryPrice is number && data.entryPrice >= 0 &&
+             data.stopLoss is number && data.stopLoss >= 0 &&
+             data.tp1 is number && data.tp1 >= 0 &&
+             data.tp2 is number && data.tp2 >= 0 &&
+             data.closePrice is number && data.closePrice >= 0 &&
+             data.status in ['OPEN', 'BREAKEVEN', 'CLOSED', 'BOT_ACTIVE', 'BOT_PAUSED'] &&
+             data.pnlUsd is number &&
+             data.pnlKes is number &&
+             data.routedToWealthKes is number && data.routedToWealthKes >= 0 &&
+             data.accountMode in ['PAPER', 'PROP_CHALLENGE'] &&
+             data.timeframe is string && data.timeframe.size() >= 1 && data.timeframe.size() <= 10 &&
+             data.riskPercent is number && data.riskPercent >= 0 && data.riskPercent <= 25 &&
+             data.maxDrawdownPercent is number && data.maxDrawdownPercent >= 0 && data.maxDrawdownPercent <= 100 &&
+             (!('botName' in data) || (data.botName is string && data.botName.size() <= 80)) &&
+             (!('archetype' in data) || (data.archetype is string && data.archetype.size() <= 60)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500));
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) && isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'uid', 'email', 'displayName', 'currency', 'currentPeriod',
+                         'workspaceMode', 'experienceMode', 'emergencyTargetMonths',
+                         'emergencySavedKes', 'paperBalanceUsd', 'propDrawdownLimitPct',
+                         'bridgeEnabled', 'bridgePct', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'uid', 'email', 'displayName', 'currency', 'currentPeriod',
+                         'workspaceMode', 'experienceMode', 'emergencyTargetMonths',
+                         'emergencySavedKes', 'paperBalanceUsd', 'propDrawdownLimitPct',
+                         'bridgeEnabled', 'bridgePct', 'backendUrl', 'photoUrl',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) && isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'email', 'displayName', 'currency', 'currentPeriod',
+                         'workspaceMode', 'experienceMode', 'emergencyTargetMonths',
+                         'emergencySavedKes', 'paperBalanceUsd', 'propDrawdownLimitPct',
+                         'bridgeEnabled', 'bridgePct', 'backendUrl', 'photoUrl', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /transactions/{transactionId} {
+        allow get: if isOwner(userId) && isValidId(transactionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(transactionId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'txType', 'title', 'amount', 'fee', 'currency',
+                           'category', 'paymentMethod', 'period', 'recurring', 'bucket',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'txType', 'title', 'amount', 'fee', 'currency',
+                           'category', 'paymentMethod', 'period', 'recurring', 'bucket',
+                           'mpesaRef', 'counterparty', 'walletId', 'targetWalletId', 'notes',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidTransaction(incoming());
+
+        allow update: if isOwner(userId) && isValidId(transactionId) &&
+                         isValidTransaction(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'txType', 'title', 'amount', 'fee', 'currency',
+                           'category', 'paymentMethod', 'period', 'recurring', 'bucket',
+                           'mpesaRef', 'counterparty', 'walletId', 'targetWalletId', 'notes',
+                           'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(transactionId);
+      }
+
+      match /wallets/{walletId} {
+        allow get: if isOwner(userId) && isValidId(walletId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(walletId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'itemKind', 'title', 'institution', 'accountType',
+                           'balance', 'currency', 'dueDay', 'paid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'itemKind', 'title', 'institution', 'accountType',
+                           'balance', 'currency', 'dueDay', 'paid', 'paybillNumber', 'notes',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidWalletOrBill(incoming());
+
+        allow update: if isOwner(userId) && isValidId(walletId) &&
+                         isValidWalletOrBill(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'itemKind', 'title', 'institution', 'accountType',
+                           'balance', 'currency', 'dueDay', 'paid', 'paybillNumber', 'notes',
+                           'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(walletId);
+      }
+
+      match /wealth/{wealthId} {
+        allow get: if isOwner(userId) && isValidId(wealthId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(wealthId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'itemKind', 'title', 'category', 'currentAmount',
+                           'targetAmount', 'ratePercent', 'period', 'scheduleNote',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'itemKind', 'title', 'category', 'currentAmount',
+                           'targetAmount', 'ratePercent', 'period', 'scheduleNote', 'notes',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidWealthItem(incoming());
+
+        allow update: if isOwner(userId) && isValidId(wealthId) &&
+                         isValidWealthItem(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'itemKind', 'title', 'category', 'currentAmount',
+                           'targetAmount', 'ratePercent', 'period', 'scheduleNote', 'notes',
+                           'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(wealthId);
+      }
+
+      match /signals/{signalId} {
+        allow get: if isOwner(userId) && isValidId(signalId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(signalId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'pair', 'timeframe', 'direction', 'grade',
+                           'entryPrice', 'stopLoss', 'tp1', 'tp2', 'confidence',
+                           'status', 'feedSource', 'realizedR', 'session',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'pair', 'timeframe', 'direction', 'grade',
+                           'entryPrice', 'stopLoss', 'tp1', 'tp2', 'confidence',
+                           'status', 'feedSource', 'realizedR', 'session',
+                           'rationale', 'archetype', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidSignal(incoming());
+
+        allow update: if isOwner(userId) && isValidId(signalId) &&
+                         isValidSignal(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         !(existing().status in ['TP2_HIT', 'STOPPED_OUT', 'EXPIRED']) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'realizedR', 'rationale', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(signalId);
+      }
+
+      match /trades/{tradeId} {
+        allow get: if isOwner(userId) && isValidId(tradeId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(tradeId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'recordKind', 'pair', 'side', 'lotSize',
+                           'entryPrice', 'stopLoss', 'tp1', 'tp2', 'closePrice',
+                           'status', 'pnlUsd', 'pnlKes', 'routedToWealthKes',
+                           'accountMode', 'timeframe', 'riskPercent', 'maxDrawdownPercent',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'recordKind', 'pair', 'side', 'lotSize',
+                           'entryPrice', 'stopLoss', 'tp1', 'tp2', 'closePrice',
+                           'status', 'pnlUsd', 'pnlKes', 'routedToWealthKes',
+                           'accountMode', 'timeframe', 'riskPercent', 'maxDrawdownPercent',
+                           'botName', 'archetype', 'notes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidTradeOrBot(incoming());
+
+        allow update: if isOwner(userId) && isValidId(tradeId) &&
+                         isValidTradeOrBot(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'stopLoss', 'tp1', 'tp2', 'closePrice', 'status',
+                           'pnlUsd', 'pnlKes', 'routedToWealthKes', 'lotSize',
+                           'riskPercent', 'maxDrawdownPercent', 'botName', 'notes', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(tradeId);
+      }
+    }
+  }
+}
