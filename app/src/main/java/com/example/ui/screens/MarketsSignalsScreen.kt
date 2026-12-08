@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -65,6 +65,7 @@ import com.example.ui.components.NestedWell
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TabularText
+import com.example.ui.components.formatFixed
 import com.example.ui.theme.BearishRed
 import com.example.ui.theme.BullishGreen
 import com.example.ui.theme.CautionGold
@@ -96,7 +97,7 @@ fun MarketsSignalsScreen(
 
     val context = LocalContext.current
     val quote = marketSnapshot?.quotes?.get(selectedPair)
-    val decimals = quote?.decimals ?: 4
+    val decimals = (quote?.decimals ?: 4).coerceIn(0, 8)
     val paperEquity = (profileState as? DataUiState.Success)?.data?.paperBalanceUsd ?: 10_000.0
 
     LazyColumn(
@@ -165,22 +166,22 @@ fun MarketsSignalsScreen(
                         Column {
                             Text(selectedPair, style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
                             TabularText(
-                                text = quote?.let { "%.${decimals}f".format(it.last) } ?: "--",
+                                text = quote?.let { formatFixed(it.last, decimals) } ?: "--",
                                 fontSize = 24.sp,
                                 color = ElectricTeal
                             )
                             if (quote != null) {
                                 val sign = if (quote.changePct >= 0.0) "+" else ""
                                 Text(
-                                    text = "${quote.sourceLabel.ifBlank { quote.archetype }} · $sign${"%.2f".format(quote.changePct)}%",
+                                    text = "${quote.sourceLabel.ifBlank { quote.archetype }} · $sign${formatFixed(quote.changePct, 2)}%",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (quote.changePct >= 0.0) BullishGreen else BearishRed
                                 )
                             }
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            if (setup != null) {
-                                FeedSourcePill(setup!!.feedSource)
+                            setup?.let { active ->
+                                FeedSourcePill(active.feedSource)
                             }
                             Spacer(Modifier.height(4.dp))
                             IconButton(onClick = { viewModel.refreshCandles() }) {
@@ -203,8 +204,7 @@ fun MarketsSignalsScreen(
             }
 
             // Candlestick SMC Overlay Chart
-            if (setup != null) {
-                val activeSetup = setup!!
+            setup?.let { activeSetup ->
                 item {
                     CandlestickSmcChart(
                         candles = candles,
@@ -269,7 +269,7 @@ fun MarketsSignalsScreen(
                             }
                             NestedWell(Modifier.weight(1f)) {
                                 Text("R:R · Conf.", color = TextSecondary, fontSize = 11.sp)
-                                TabularText("1:${"%.1f".format(activeSetup.rrRatio)} · ${activeSetup.confidence}%", color = ElectricTeal, fontSize = 14.sp)
+                                TabularText("1:${formatFixed(activeSetup.rrRatio, 1)} · ${activeSetup.confidence}%", color = ElectricTeal, fontSize = 14.sp)
                             }
                         }
                         Spacer(Modifier.height(8.dp))
@@ -294,7 +294,7 @@ fun MarketsSignalsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                TabularText("Risk: ${"%.1f".format(riskPct)}% ($${"%.0f".format(paperEquity * riskPct / 100f)})", fontSize = 13.sp)
+                                TabularText("Risk: ${formatFixed(riskPct.toDouble(), 1)}% ($${formatFixed(paperEquity * riskPct / 100.0, 0)})", fontSize = 13.sp)
                                 TabularText("Suggested: $lotSize lots", color = ElectricTeal, fontSize = 15.sp)
                             }
                             Slider(
@@ -310,17 +310,19 @@ fun MarketsSignalsScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val msg = """
-                                        MY app ${activeSetup.grade.label} ${activeSetup.direction.name} ${activeSetup.pair} (${activeSetup.timeframe})
-                                        Entry: ${SignalEngine.formatPrice(activeSetup.entryPrice, decimals)}
-                                        SL: ${SignalEngine.formatPrice(activeSetup.stopLoss, decimals)}
-                                        TP1: ${SignalEngine.formatPrice(activeSetup.tp1, decimals)} (Auto-BE)
-                                        TP2: ${SignalEngine.formatPrice(activeSetup.tp2, decimals)}
-                                        Lots: $lotSize (${"%.1f".format(riskPct)}% risk)
-                                    """.trimIndent()
-                                    clipboard.setPrimaryClip(ClipData.newPlainText("MY app Signal", msg))
-                                    copiedNotice = true
+                                    runCatching {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        val msg = """
+                                            MY app ${activeSetup.grade.label} ${activeSetup.direction.name} ${activeSetup.pair} (${activeSetup.timeframe})
+                                            Entry: ${SignalEngine.formatPrice(activeSetup.entryPrice, decimals)}
+                                            SL: ${SignalEngine.formatPrice(activeSetup.stopLoss, decimals)}
+                                            TP1: ${SignalEngine.formatPrice(activeSetup.tp1, decimals)} (Auto-BE)
+                                            TP2: ${SignalEngine.formatPrice(activeSetup.tp2, decimals)}
+                                            Lots: $lotSize (${formatFixed(riskPct.toDouble(), 1)}% risk)
+                                        """.trimIndent()
+                                        clipboard?.setPrimaryClip(ClipData.newPlainText("MY app Signal", msg))
+                                        copiedNotice = true
+                                    }
                                 },
                                 modifier = Modifier.weight(1f).testTag("copy_signal_button")
                             ) {
@@ -404,7 +406,7 @@ fun MarketsSignalsScreen(
                             }
                         }
                     } else {
-                        items(s.data, key = { it.id }) { sig ->
+                        itemsIndexed(s.data, key = { idx, sig -> "sig_${sig.id}_$idx" }) { _, sig ->
                             ScorecardSignalRow(
                                 signal = sig,
                                 onUpdateStatus = { newStatus -> viewModel.resolveSignalOutcome(sig, newStatus) }
@@ -448,7 +450,7 @@ private fun ScorecardSignalRow(
             }
             StatusPill(signal.status, statusColor)
             TabularText(
-                text = "${if (signal.realizedR >= 0) "+" else ""}${"%.1f".format(signal.realizedR)}R",
+                text = "${if (signal.realizedR >= 0) "+" else ""}${formatFixed(signal.realizedR, 1)}R",
                 color = statusColor,
                 fontSize = 15.sp
             )

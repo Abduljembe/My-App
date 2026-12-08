@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -55,6 +55,7 @@ import com.example.ui.components.SectionTitle
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TabularText
 import com.example.ui.components.formatCurrency
+import com.example.ui.components.formatFixed
 import com.example.ui.theme.BearishRed
 import com.example.ui.theme.BullishGreen
 import com.example.ui.theme.CautionGold
@@ -114,7 +115,7 @@ private fun PaperAndPropTab(viewModel: CockpitViewModel) {
 
     val profile = (profileState as? DataUiState.Success)?.data
     val paperEquity = profile?.paperBalanceUsd ?: 10_000.0
-    val ddLimit = profile?.propDrawdownLimitPct ?: 5.0
+    val ddLimit = (profile?.propDrawdownLimitPct ?: 5.0).coerceAtLeast(0.1)
     val allRecords = (tradesState as? DataUiState.Success)?.data.orEmpty()
     val openTrades = allRecords.filter { it.recordKind == "TRADE" && (it.status == "OPEN" || it.status == "BREAKEVEN") }
     val closedTrades = allRecords.filter { it.recordKind == "TRADE" && it.status == "CLOSED" }
@@ -144,8 +145,8 @@ private fun PaperAndPropTab(viewModel: CockpitViewModel) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Daily Drawdown Guard (${"%.1f".format(ddLimit)}% max)", color = TextSecondary, fontSize = 12.sp)
-                    TabularText("${"%.2f".format(metrics.dailyDrawdownUsedPct)}% used", color = CautionGold, fontSize = 12.sp)
+                    Text("Daily Drawdown Guard (${formatFixed(ddLimit, 1)}% max)", color = TextSecondary, fontSize = 12.sp)
+                    TabularText("${formatFixed(metrics.dailyDrawdownUsedPct, 2)}% used", color = CautionGold, fontSize = 12.sp)
                 }
                 Spacer(Modifier.height(4.dp))
                 LinearProgressIndicator(
@@ -168,9 +169,9 @@ private fun PaperAndPropTab(viewModel: CockpitViewModel) {
                 }
             }
         } else {
-            items(openTrades, key = { it.id }) { tr ->
+            itemsIndexed(openTrades, key = { idx, tr -> "open_${tr.id}_$idx" }) { _, tr ->
                 val live = marketSnapshot?.quotes?.get(tr.pair)?.last ?: tr.entryPrice
-                val decimals = marketSnapshot?.quotes?.get(tr.pair)?.decimals ?: 4
+                val decimals = (marketSnapshot?.quotes?.get(tr.pair)?.decimals ?: 4).coerceIn(0, 8)
                 val diff = if (tr.side == "BUY") live - tr.entryPrice else tr.entryPrice - live
                 val mult = when {
                     tr.pair.contains("JPY") -> 700.0
@@ -193,7 +194,7 @@ private fun PaperAndPropTab(viewModel: CockpitViewModel) {
                     }
                     Spacer(Modifier.height(6.dp))
                     TabularText(
-                        "Entry ${"%.${decimals}f".format(tr.entryPrice)} · SL ${"%.${decimals}f".format(tr.stopLoss)} · TP1 ${"%.${decimals}f".format(tr.tp1)}",
+                        "Entry ${formatFixed(tr.entryPrice, decimals)} · SL ${formatFixed(tr.stopLoss, decimals)} · TP1 ${formatFixed(tr.tp1, decimals)}",
                         fontSize = 12.sp,
                         color = TextSecondary
                     )
@@ -218,7 +219,7 @@ private fun PaperAndPropTab(viewModel: CockpitViewModel) {
         item {
             SectionTitle("Closed Trade Journal (${closedTrades.size})")
         }
-        items(closedTrades, key = { it.id }) { tr ->
+        itemsIndexed(closedTrades, key = { idx, tr -> "closed_${tr.id}_$idx" }) { _, tr ->
             CockpitCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -288,7 +289,7 @@ private fun BotStudioTab(viewModel: CockpitViewModel) {
                 }
             }
         } else {
-            items(bots, key = { it.id }) { bot ->
+            itemsIndexed(bots, key = { idx, bot -> "bot_${bot.id}_$idx" }) { _, bot ->
                 val isActive = bot.status == "BOT_ACTIVE"
                 CockpitCard {
                     Row(

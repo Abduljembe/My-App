@@ -1,12 +1,9 @@
 package com.example.ui.screens
 
-import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,7 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -41,7 +38,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,6 +68,8 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.TabularText
 import com.example.ui.components.convertFromKes
 import com.example.ui.components.formatCurrency
+import com.example.ui.components.formatFixed
+import com.example.ui.components.rememberSafeTts
 import com.example.ui.theme.BearishRed
 import com.example.ui.theme.BullishGreen
 import com.example.ui.theme.CautionGold
@@ -85,7 +82,6 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.viewmodel.CockpitViewModel
 import com.example.viewmodel.DataUiState
-import java.util.Locale
 
 @Composable
 fun DashboardScreen(
@@ -107,21 +103,7 @@ fun DashboardScreen(
     val activeCurrency = profile?.currency ?: "KES"
     val fxRates = marketSnapshot?.fxRatesFromUsd ?: mapOf("USD" to 1.0, "KES" to 129.45)
 
-    val context = LocalContext.current
-    var ttsReady by remember { mutableStateOf(false) }
-    val tts = remember {
-        var instance: TextToSpeech? = null
-        instance = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                instance?.language = Locale.US
-                ttsReady = true
-            }
-        }
-        instance
-    }
-    DisposableEffect(Unit) {
-        onDispose { tts.stop(); tts.shutdown() }
-    }
+    val tts = rememberSafeTts()
 
     var fxInputAmount by remember { mutableStateOf("10000") }
     var fxTargetCode by remember { mutableStateOf("USD") }
@@ -251,12 +233,12 @@ fun DashboardScreen(
                     }
                     IconButton(
                         onClick = {
-                            if (ttsReady) {
+                            if (tts.isReady) {
                                 val speech = "MY app Briefing. Daily safe to spend is ${metrics.dailySafeToSpend.toInt()} Kenyan Shillings. " +
                                     "You have ${metrics.openPositionsCount} open positions with floating PnL of ${metrics.floatingPnlUsd.toInt()} US dollars. " +
                                     (if (serverAudit.totalGraded > 0) "Scorecard win rate is ${serverAudit.winRatePct} percent. " else "") +
                                     (nextRedNews?.let { "Next red folder news: ${it.currency} ${it.title} in ${it.minutesUntil} minutes." } ?: "")
-                                tts.speak(speech, TextToSpeech.QUEUE_FLUSH, null, "briefing")
+                                tts.speak(speech, "briefing")
                             }
                         },
                         modifier = Modifier.testTag("voice_briefing_button")
@@ -312,7 +294,7 @@ fun DashboardScreen(
                         Text("Prop DD Buffer", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                         val limit = profile?.propDrawdownLimitPct ?: 5.0
                         val buffer = (limit - metrics.dailyDrawdownUsedPct).coerceAtLeast(0.0)
-                        TabularText("${"%.2f".format(buffer)}% left", color = CautionGold, fontSize = 14.sp)
+                        TabularText("${formatFixed(buffer, 2)}% left", color = CautionGold, fontSize = 14.sp)
                     }
                 }
                 if (nextRedNews != null) {
@@ -369,7 +351,7 @@ fun DashboardScreen(
                         )
                         KpiTile(
                             label = "Emergency Runway",
-                            value = "${"%.1f".format(metrics.emergencyRunwayMonths)} mo",
+                            value = "${formatFixed(metrics.emergencyRunwayMonths, 1)} mo",
                             accent = if (metrics.emergencyRunwayMonths >= 3.0) BullishGreen else CautionGold,
                             modifier = Modifier.weight(1f)
                         )
@@ -397,7 +379,7 @@ fun DashboardScreen(
                         )
                         KpiTile(
                             label = "Savings Rate",
-                            value = "${"%.1f".format(metrics.savingsRatePct)}%",
+                            value = "${formatFixed(metrics.savingsRatePct, 1)}%",
                             accent = if (metrics.savingsRatePct >= 20.0) BullishGreen else CautionGold,
                             modifier = Modifier.weight(1f)
                         )
@@ -509,10 +491,10 @@ fun DashboardScreen(
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(topSetups, key = { it.pair }) { setup ->
+                    itemsIndexed(topSetups, key = { idx, s -> "${s.pair}_$idx" }) { _, setup ->
                         TopSetupCard(
                             setup = setup,
-                            decimals = marketSnapshot?.quotes?.get(setup.pair)?.decimals ?: 4,
+                            decimals = (marketSnapshot?.quotes?.get(setup.pair)?.decimals ?: 4).coerceIn(0, 8),
                             onOpenChart = { onOpenSignalsChart(setup.pair) },
                             onLogScorecard = { viewModel.logSignalToScorecard(setup) }
                         )
@@ -568,15 +550,15 @@ private fun TopSetupCard(
         NestedWell {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Entry", color = TextSecondary, fontSize = 12.sp)
-                TabularText("%.${decimals}f".format(setup.entryPrice), fontSize = 12.sp, color = InfoCyan)
+                TabularText(formatFixed(setup.entryPrice, decimals), fontSize = 12.sp, color = InfoCyan)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Stop Loss", color = TextSecondary, fontSize = 12.sp)
-                TabularText("%.${decimals}f".format(setup.stopLoss), fontSize = 12.sp, color = BearishRed)
+                TabularText(formatFixed(setup.stopLoss, decimals), fontSize = 12.sp, color = BearishRed)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("TP1 · Win Est.", color = TextSecondary, fontSize = 12.sp)
-                TabularText("%.${decimals}f (${setup.winRateEstimate}%)".format(setup.tp1), fontSize = 12.sp, color = BullishGreen)
+                TabularText("${formatFixed(setup.tp1, decimals)} (${setup.winRateEstimate}%)", fontSize = 12.sp, color = BullishGreen)
             }
         }
         Spacer(Modifier.height(10.dp))

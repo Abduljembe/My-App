@@ -54,18 +54,45 @@ class NjiaFedhaRepository(
     }
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+        if (userId.isBlank()) {
+            emit(null)
+            return@flow
+        }
         val path = "users/$userId"
         emitAll(
             db.collection("users").document(userId)
                 .snapshots()
                 .map { snap ->
-                    if (snap.exists()) {
-                        snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    } else null
+                    if (!snap.exists()) null else safeUserProfile(snap)
                 }
                 .catch { handleStreamError(it, OperationType.GET, path, userId) }
         )
     }
+
+    private fun safeUserProfile(snap: DocumentSnapshot): UserProfile? =
+        runCatching {
+            snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        }.getOrElse {
+            val d = snap.data ?: return@getOrElse null
+            UserProfile(
+                id = snap.id,
+                uid = d["uid"] as? String ?: snap.id,
+                email = d["email"] as? String ?: "",
+                displayName = d["displayName"] as? String ?: "MY app Member",
+                currency = d["currency"] as? String ?: "KES",
+                currentPeriod = d["currentPeriod"] as? String ?: "2026-12",
+                workspaceMode = d["workspaceMode"] as? String ?: "ALL",
+                experienceMode = d["experienceMode"] as? String ?: "PRO",
+                emergencyTargetMonths = (d["emergencyTargetMonths"] as? Number)?.toLong() ?: 6L,
+                emergencySavedKes = (d["emergencySavedKes"] as? Number)?.toDouble() ?: 0.0,
+                paperBalanceUsd = (d["paperBalanceUsd"] as? Number)?.toDouble() ?: 10000.0,
+                propDrawdownLimitPct = (d["propDrawdownLimitPct"] as? Number)?.toDouble() ?: 5.0,
+                bridgeEnabled = d["bridgeEnabled"] as? Boolean ?: true,
+                bridgePct = (d["bridgePct"] as? Number)?.toDouble() ?: 25.0,
+                backendUrl = d["backendUrl"] as? String,
+                photoUrl = d["photoUrl"] as? String
+            )
+        }
 
     suspend fun ensureUserProfile(): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
@@ -112,13 +139,42 @@ class NjiaFedhaRepository(
     }
 
     fun observeTransactions(userId: String): Flow<List<FinanceTransaction>> = flow {
+        if (userId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$userId/transactions"
         emitAll(
             db.collection("users").document(userId).collection("transactions")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(FinanceTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(FinanceTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrElse {
+                            val d = doc.data ?: return@getOrElse null
+                            FinanceTransaction(
+                                id = doc.id,
+                                userId = d["userId"] as? String ?: userId,
+                                txType = d["txType"] as? String ?: "EXPENSE",
+                                title = d["title"] as? String ?: "Transaction",
+                                amount = (d["amount"] as? Number)?.toDouble() ?: 0.0,
+                                fee = (d["fee"] as? Number)?.toDouble() ?: 0.0,
+                                currency = d["currency"] as? String ?: "KES",
+                                category = d["category"] as? String ?: "General",
+                                paymentMethod = d["paymentMethod"] as? String ?: "M-Pesa",
+                                period = d["period"] as? String ?: "2026-12",
+                                recurring = d["recurring"] as? Boolean ?: false,
+                                bucket = d["bucket"] as? String ?: "NEEDS",
+                                mpesaRef = d["mpesaRef"] as? String,
+                                counterparty = d["counterparty"] as? String,
+                                walletId = d["walletId"] as? String,
+                                targetWalletId = d["targetWalletId"] as? String,
+                                notes = d["notes"] as? String
+                            )
+                        }
+                    }
                 }
                 .catch { handleStreamError(it, OperationType.LIST, path, userId) }
         )
@@ -158,12 +214,36 @@ class NjiaFedhaRepository(
     }
 
     fun observeWallets(userId: String): Flow<List<WalletOrBill>> = flow {
+        if (userId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$userId/wallets"
         emitAll(
             db.collection("users").document(userId).collection("wallets")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(WalletOrBill::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(WalletOrBill::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrElse {
+                            val d = doc.data ?: return@getOrElse null
+                            WalletOrBill(
+                                id = doc.id,
+                                userId = d["userId"] as? String ?: userId,
+                                itemKind = d["itemKind"] as? String ?: "WALLET",
+                                title = d["title"] as? String ?: "Wallet",
+                                institution = d["institution"] as? String ?: "",
+                                accountType = d["accountType"] as? String ?: "M-Pesa",
+                                balance = (d["balance"] as? Number)?.toDouble() ?: 0.0,
+                                currency = d["currency"] as? String ?: "KES",
+                                dueDay = (d["dueDay"] as? Number)?.toLong() ?: 0L,
+                                paid = d["paid"] as? Boolean ?: false,
+                                paybillNumber = d["paybillNumber"] as? String,
+                                notes = d["notes"] as? String
+                            )
+                        }
+                    }
                 }
                 .catch { handleStreamError(it, OperationType.LIST, path, userId) }
         )
@@ -244,12 +324,35 @@ class NjiaFedhaRepository(
     }
 
     fun observeWealthItems(userId: String): Flow<List<WealthItem>> = flow {
+        if (userId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$userId/wealth"
         emitAll(
             db.collection("users").document(userId).collection("wealth")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(WealthItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(WealthItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrElse {
+                            val d = doc.data ?: return@getOrElse null
+                            WealthItem(
+                                id = doc.id,
+                                userId = d["userId"] as? String ?: userId,
+                                itemKind = d["itemKind"] as? String ?: "GOAL",
+                                title = d["title"] as? String ?: "Wealth Item",
+                                category = d["category"] as? String ?: "Savings",
+                                currentAmount = (d["currentAmount"] as? Number)?.toDouble() ?: 0.0,
+                                targetAmount = (d["targetAmount"] as? Number)?.toDouble() ?: 0.0,
+                                ratePercent = (d["ratePercent"] as? Number)?.toDouble() ?: 0.0,
+                                period = d["period"] as? String ?: "2026-12",
+                                scheduleNote = d["scheduleNote"] as? String ?: "",
+                                notes = d["notes"] as? String
+                            )
+                        }
+                    }
                 }
                 .catch { handleStreamError(it, OperationType.LIST, path, userId) }
         )
@@ -309,13 +412,42 @@ class NjiaFedhaRepository(
     }
 
     fun observeSignals(userId: String): Flow<List<TrackedSignal>> = flow {
+        if (userId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$userId/signals"
         emitAll(
             db.collection("users").document(userId).collection("signals")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(TrackedSignal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(TrackedSignal::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrElse {
+                            val d = doc.data ?: return@getOrElse null
+                            TrackedSignal(
+                                id = doc.id,
+                                userId = d["userId"] as? String ?: userId,
+                                pair = d["pair"] as? String ?: "XAU/USD",
+                                timeframe = d["timeframe"] as? String ?: "1H",
+                                direction = d["direction"] as? String ?: "BUY",
+                                grade = d["grade"] as? String ?: "A",
+                                entryPrice = (d["entryPrice"] as? Number)?.toDouble() ?: 0.0,
+                                stopLoss = (d["stopLoss"] as? Number)?.toDouble() ?: 0.0,
+                                tp1 = (d["tp1"] as? Number)?.toDouble() ?: 0.0,
+                                tp2 = (d["tp2"] as? Number)?.toDouble() ?: 0.0,
+                                confidence = (d["confidence"] as? Number)?.toLong() ?: 75L,
+                                status = d["status"] as? String ?: "ACTIVE",
+                                feedSource = d["feedSource"] as? String ?: "LIVE_OHLCV",
+                                realizedR = (d["realizedR"] as? Number)?.toDouble() ?: 0.0,
+                                session = d["session"] as? String ?: "London-NY Overlap",
+                                rationale = d["rationale"] as? String,
+                                archetype = d["archetype"] as? String
+                            )
+                        }
+                    }
                 }
                 .catch { handleStreamError(it, OperationType.LIST, path, userId) }
         )
@@ -360,13 +492,47 @@ class NjiaFedhaRepository(
     }
 
     fun observeTrades(userId: String): Flow<List<TradeOrBot>> = flow {
+        if (userId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$userId/trades"
         emitAll(
             db.collection("users").document(userId).collection("trades")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(TradeOrBot::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(TradeOrBot::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.getOrElse {
+                            val d = doc.data ?: return@getOrElse null
+                            TradeOrBot(
+                                id = doc.id,
+                                userId = d["userId"] as? String ?: userId,
+                                recordKind = d["recordKind"] as? String ?: "TRADE",
+                                pair = d["pair"] as? String ?: "XAU/USD",
+                                side = d["side"] as? String ?: "BUY",
+                                lotSize = (d["lotSize"] as? Number)?.toDouble() ?: 0.1,
+                                entryPrice = (d["entryPrice"] as? Number)?.toDouble() ?: 0.0,
+                                stopLoss = (d["stopLoss"] as? Number)?.toDouble() ?: 0.0,
+                                tp1 = (d["tp1"] as? Number)?.toDouble() ?: 0.0,
+                                tp2 = (d["tp2"] as? Number)?.toDouble() ?: 0.0,
+                                closePrice = (d["closePrice"] as? Number)?.toDouble() ?: 0.0,
+                                status = d["status"] as? String ?: "OPEN",
+                                pnlUsd = (d["pnlUsd"] as? Number)?.toDouble() ?: 0.0,
+                                pnlKes = (d["pnlKes"] as? Number)?.toDouble() ?: 0.0,
+                                routedToWealthKes = (d["routedToWealthKes"] as? Number)?.toDouble() ?: 0.0,
+                                accountMode = d["accountMode"] as? String ?: "PAPER",
+                                timeframe = d["timeframe"] as? String ?: "1H",
+                                riskPercent = (d["riskPercent"] as? Number)?.toDouble() ?: 1.0,
+                                maxDrawdownPercent = (d["maxDrawdownPercent"] as? Number)?.toDouble() ?: 5.0,
+                                botName = d["botName"] as? String,
+                                archetype = d["archetype"] as? String,
+                                notes = d["notes"] as? String
+                            )
+                        }
+                    }
                 }
                 .catch { handleStreamError(it, OperationType.LIST, path, userId) }
         )
@@ -527,6 +693,7 @@ class NjiaFedhaRepository(
         var path = "users/unknown"
         return try {
             val uid = requireUserId()
+            ensureUserProfile()
             val batch = db.batch()
             val userRef = db.collection("users").document(uid)
             path = userRef.path

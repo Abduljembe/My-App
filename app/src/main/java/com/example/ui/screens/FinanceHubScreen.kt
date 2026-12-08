@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -65,6 +65,7 @@ import com.example.ui.components.SectionTitle
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TabularText
 import com.example.ui.components.formatCurrency
+import com.example.ui.components.formatFixed
 import com.example.ui.theme.BearishRed
 import com.example.ui.theme.BullishGreen
 import com.example.ui.theme.CautionGold
@@ -313,7 +314,7 @@ private fun LedgerAndMpesaTab(
                         }
                     }
                 } else {
-                    items(s.data, key = { it.id }) { tx ->
+                    itemsIndexed(s.data, key = { idx, tx -> "tx_${tx.id}_$idx" }) { _, tx ->
                         CockpitCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -403,7 +404,7 @@ private fun WalletsAndBillsTab(viewModel: CockpitViewModel) {
             )
         }
 
-        items(wallets, key = { it.id }) { wallet ->
+        itemsIndexed(wallets, key = { idx, w -> "wal_${w.id}_$idx" }) { _, wallet ->
             CockpitCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -426,7 +427,7 @@ private fun WalletsAndBillsTab(viewModel: CockpitViewModel) {
             SectionTitle(title = "Recurring Bills", subtitle = "KPLC, Water, Fiber, Rent & Subscriptions")
         }
 
-        items(bills, key = { it.id }) { bill ->
+        itemsIndexed(bills, key = { idx, b -> "bill_${b.id}_$idx" }) { _, bill ->
             CockpitCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -495,7 +496,7 @@ private fun GoalsInvestmentsChamasTab(viewModel: CockpitViewModel) {
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TabularText(formatCurrency(metrics.emergencySaved, "KES"), color = BullishGreen, fontSize = 18.sp)
-                    TabularText("${"%.1f".format(metrics.emergencyRunwayMonths)} months", color = ElectricTeal, fontSize = 16.sp)
+                    TabularText("${formatFixed(metrics.emergencyRunwayMonths, 1)} months", color = ElectricTeal, fontSize = 16.sp)
                 }
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
@@ -529,7 +530,7 @@ private fun GoalsInvestmentsChamasTab(viewModel: CockpitViewModel) {
             )
         }
 
-        items(items, key = { it.id }) { item ->
+        itemsIndexed(items, key = { idx, item -> "wealth_${item.id}_$idx" }) { _, item ->
             val progress = if (item.targetAmount > 0) {
                 (item.currentAmount / item.targetAmount).toFloat().coerceIn(0f, 1f)
             } else 0.5f
@@ -641,7 +642,7 @@ private fun KenyaCalculatorsTab(viewModel: CockpitViewModel) {
                     CalcRow("NSSF (Tier I + II)", formatCurrency(paye.nssfKes, "KES"), InfoCyan)
                     CalcRow("SHIF (2.75%)", formatCurrency(paye.shifKes, "KES"), CautionGold)
                     CalcRow("Housing Levy (1.5%)", formatCurrency(paye.housingLevyKes, "KES"), TextSecondary)
-                    CalcRow("Effective Deduction Rate", "${"%.1f".format(paye.effectiveTaxPct)}%", ElectricTeal)
+                    CalcRow("Effective Deduction Rate", "${formatFixed(paye.effectiveTaxPct, 1)}%", ElectricTeal)
                 }
             }
         }
@@ -846,26 +847,35 @@ private fun WalletTransferDialog(
     onDismiss: () -> Unit,
     onTransfer: (WalletOrBill, WalletOrBill, Double, Double) -> Unit
 ) {
+    if (wallets.size < 2) {
+        onDismiss()
+        return
+    }
     var fromIdx by remember { mutableIntStateOf(0) }
     var toIdx by remember { mutableIntStateOf(1.coerceAtMost(wallets.lastIndex)) }
     var amountText by remember { mutableStateOf("") }
     var feeText by remember { mutableStateOf("0") }
+
+    val safeFromIdx = fromIdx.coerceIn(0, wallets.lastIndex)
+    val safeToIdx = toIdx.coerceIn(0, wallets.lastIndex)
+    val fromWallet = wallets.getOrNull(safeFromIdx) ?: return
+    val toWallet = wallets.getOrNull(safeToIdx) ?: return
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Inter-Wallet Transfer") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("From: ${wallets[fromIdx].title}", color = ElectricTeal)
+                Text("From: ${fromWallet.title}", color = ElectricTeal)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     wallets.forEachIndexed { i, w ->
-                        FilterChip(selected = fromIdx == i, onClick = { fromIdx = i }, label = { Text(w.title, fontSize = 11.sp) })
+                        FilterChip(selected = safeFromIdx == i, onClick = { fromIdx = i }, label = { Text(w.title, fontSize = 11.sp) })
                     }
                 }
-                Text("To: ${wallets[toIdx].title}", color = InfoCyan)
+                Text("To: ${toWallet.title}", color = InfoCyan)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     wallets.forEachIndexed { i, w ->
-                        FilterChip(selected = toIdx == i, onClick = { toIdx = i }, label = { Text(w.title, fontSize = 11.sp) })
+                        FilterChip(selected = safeToIdx == i, onClick = { toIdx = i }, label = { Text(w.title, fontSize = 11.sp) })
                     }
                 }
                 OutlinedTextField(
@@ -888,8 +898,8 @@ private fun WalletTransferDialog(
             Button(onClick = {
                 val amt = amountText.toDoubleOrNull() ?: 0.0
                 val fee = feeText.toDoubleOrNull() ?: 0.0
-                if (amt > 0 && fromIdx != toIdx) {
-                    onTransfer(wallets[fromIdx], wallets[toIdx], amt, fee)
+                if (amt > 0 && safeFromIdx != safeToIdx) {
+                    onTransfer(fromWallet, toWallet, amt, fee)
                 }
             }) { Text("Transfer") }
         },

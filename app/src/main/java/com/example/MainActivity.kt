@@ -156,14 +156,16 @@ private fun AppRoot(
     sharedText: String,
     onConsumeSharedText: () -> Unit
 ) {
-    val auth = Firebase.auth
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val auth = remember { runCatching { Firebase.auth }.getOrNull() }
+    val currentUser by (
+        auth?.authStateFlow() ?: kotlinx.coroutines.flow.flowOf(null)
+    ).collectAsStateWithLifecycle(initialValue = auth?.currentUser)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
-        if (auth.currentUser == null) {
-            val cm = CredentialManager.create(context)
+    LaunchedEffect(auth) {
+        if (auth != null && auth.currentUser == null) {
+            val cm = runCatching { CredentialManager.create(context) }.getOrNull()
             attemptAutoSignIn(
                 context = context,
                 credentialManager = cm,
@@ -285,6 +287,14 @@ private fun AuthenticatedCockpitShell(
     val statusBanner by cockpitVm.statusBanner.collectAsStateWithLifecycle()
     var financeInitialTab by remember { mutableIntStateOf(0) }
 
+    fun navigateToTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(ROUTE_DASHBOARD) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
     LaunchedEffect(statusBanner) {
         val msg = statusBanner
         if (!msg.isNullOrBlank()) {
@@ -297,7 +307,7 @@ private fun AuthenticatedCockpitShell(
         if (sharedText.isNotBlank()) {
             cockpitVm.setSharedMpesaText(sharedText)
             financeInitialTab = 0
-            navController.navigate(ROUTE_FINANCE) { launchSingleTop = true }
+            navigateToTab(ROUTE_FINANCE)
             onConsumeSharedText()
         }
     }
@@ -316,13 +326,7 @@ private fun AuthenticatedCockpitShell(
                         cockpitTabs.forEach { tab ->
                             NavigationBarItem(
                                 selected = currentRoute == tab.route,
-                                onClick = {
-                                    navController.navigate(tab.route) {
-                                        popUpTo(ROUTE_DASHBOARD) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
+                                onClick = { navigateToTab(tab.route) },
                                 icon = { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) },
                                 label = { Text(stringResource(tab.labelRes), maxLines = 1) },
                                 colors = NavigationBarItemDefaults.colors(
@@ -355,13 +359,7 @@ private fun AuthenticatedCockpitShell(
                             cockpitTabs.forEach { tab ->
                                 NavigationRailItem(
                                     selected = currentRoute == tab.route,
-                                    onClick = {
-                                        navController.navigate(tab.route) {
-                                            popUpTo(ROUTE_DASHBOARD) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    },
+                                    onClick = { navigateToTab(tab.route) },
                                     icon = { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) },
                                     label = { Text(stringResource(tab.labelRes)) },
                                     colors = NavigationRailItemDefaults.colors(
@@ -387,11 +385,11 @@ private fun AuthenticatedCockpitShell(
                                 viewModel = cockpitVm,
                                 onOpenSignalsChart = { pair ->
                                     cockpitVm.selectPairAndTimeframe(pair)
-                                    navController.navigate(ROUTE_MARKETS) { launchSingleTop = true }
+                                    navigateToTab(ROUTE_MARKETS)
                                 },
                                 onNavigateToFinanceMpesa = {
                                     financeInitialTab = 0
-                                    navController.navigate(ROUTE_FINANCE) { launchSingleTop = true }
+                                    navigateToTab(ROUTE_FINANCE)
                                 }
                             )
                         }

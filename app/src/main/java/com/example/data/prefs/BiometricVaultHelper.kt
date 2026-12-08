@@ -8,20 +8,30 @@ import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import com.example.R
 
+private tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 object BiometricVaultHelper {
     fun canAuthenticate(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        val manager = context.getSystemService(BiometricManager::class.java) ?: return false
-        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            manager.canAuthenticate(
-                BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            manager.canAuthenticate()
+        return try {
+            val manager = context.getSystemService(BiometricManager::class.java) ?: return false
+            val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                manager.canAuthenticate(
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                manager.canAuthenticate()
+            }
+            result == BiometricManager.BIOMETRIC_SUCCESS
+        } catch (_: Throwable) {
+            false
         }
-        return result == BiometricManager.BIOMETRIC_SUCCESS
     }
 
     fun authenticate(
@@ -33,40 +43,44 @@ object BiometricVaultHelper {
             onSuccess()
             return
         }
-        if (!canAuthenticate(context)) {
-            // Device has no enrolled biometrics or lock screen; allow fallback cleanly
+        val promptContext = context.findActivity() ?: context
+        if (!canAuthenticate(promptContext)) {
             onSuccess()
             return
         }
-        val executor = ContextCompat.getMainExecutor(context)
-        val cancellationSignal = CancellationSignal()
-        val builder = BiometricPrompt.Builder(context)
-            .setTitle(context.getString(R.string.biometric_unlock_title))
-            .setSubtitle(context.getString(R.string.biometric_unlock_subtitle))
+        try {
+            val executor = ContextCompat.getMainExecutor(promptContext)
+            val cancellationSignal = CancellationSignal()
+            val builder = BiometricPrompt.Builder(promptContext)
+                .setTitle(promptContext.getString(R.string.biometric_unlock_title))
+                .setSubtitle(promptContext.getString(R.string.biometric_unlock_subtitle))
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            builder.setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
+            } else {
+                builder.setNegativeButton("Cancel", executor) { _, _ ->
+                    onError("Biometric unlock cancelled")
+                }
+            }
+
+            builder.build().authenticate(
+                cancellationSignal,
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                        onSuccess()
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        onError(errString?.toString() ?: "Biometric authentication failed")
+                    }
+                }
             )
-        } else {
-            builder.setNegativeButton("Cancel", executor) { _, _ ->
-                onError("Biometric unlock cancelled")
-            }
+        } catch (t: Throwable) {
+            onError(t.localizedMessage ?: "Biometric prompt unavailable")
         }
-
-        builder.build().authenticate(
-            cancellationSignal,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-                    onSuccess()
-                }
-
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                    onError(errString?.toString() ?: "Biometric authentication failed")
-                }
-            }
-        )
     }
 }

@@ -115,6 +115,10 @@ class AiCopilotViewModel(
         }
     }
 
+    fun reportScreenshotError(message: String) {
+        _screenshotState.value = AiTaskState.Error(message)
+    }
+
     fun clearCopilotChat() {
         _chatHistory.value = emptyList()
         _copilotState.value = AiTaskState.Idle

@@ -29,7 +29,9 @@ import com.example.data.prefs.LocalCockpitPrefs
 import com.example.domain.kenya.KenyaFinanceEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -132,12 +134,23 @@ class CockpitViewModel(
 
     private val _candlesByKey = MutableStateFlow<Map<String, Pair<List<OhlcvCandle>, FeedSource>>>(emptyMap())
 
+    private val vmExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Unhandled CockpitViewModel coroutine exception", throwable)
+    }
+
+    private var candleJob: Job? = null
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val marketSnapshot: StateFlow<MarketSnapshot?> =
         localPrefs.flatMapLatest { local ->
             val backend = local.customBackendUrl
             marketRepo.observeLiveMarket(backend)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+        }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "Market stream error", err)
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     private val _macroCalendar = MutableStateFlow<List<MacroNewsEvent>>(emptyList())
     val macroCalendar: StateFlow<List<MacroNewsEvent>> = _macroCalendar.asStateFlow()
@@ -153,11 +166,16 @@ class CockpitViewModel(
         kotlinx.coroutines.flow.flow {
             emit(marketRepo.fetchServerAuditSummary(backendUrl, signals))
         }
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000L),
-        ServerAuditSummary(0, 0.0, 0.0, 0.0, 0.0, "Loading scorecard…")
-    )
+    }
+        .catch { err ->
+            if (err is CancellationException) throw err
+            Log.w(TAG, "Server audit stream error", err)
+        }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000L),
+            ServerAuditSummary(0, 0.0, 0.0, 0.0, 0.0, "Loading scorecard…")
+        )
 
     val supportedPairs: List<String> = marketRepo.supportedPairs
 
@@ -279,12 +297,14 @@ class CockpitViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), CockpitDashboardMetrics())
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             repo.ensureUserProfile()
         }
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             localPrefs.collect { prefsVal ->
-                _macroCalendar.value = marketRepo.fetchMacroCalendar(prefsVal.customBackendUrl)
+                _macroCalendar.value = runCatching {
+                    marketRepo.fetchMacroCalendar(prefsVal.customBackendUrl)
+                }.getOrDefault(emptyList())
             }
         }
         refreshCandles()
@@ -297,14 +317,17 @@ class CockpitViewModel(
     }
 
     fun refreshCandles() {
-        viewModelScope.launch {
+        candleJob?.cancel()
+        candleJob = viewModelScope.launch(vmExceptionHandler) {
             val pair = _selectedPair.value
             val tf = _selectedTimeframe.value
             val backend = localPrefs.value.customBackendUrl
             val (list, source) = marketRepo.fetchCandles(pair, tf, backend)
-            _candles.value = list
-            _candleFeedSource.value = source
             _candlesByKey.value = _candlesByKey.value + ("$pair|$tf" to (list to source))
+            if (_selectedPair.value == pair && _selectedTimeframe.value == tf) {
+                _candles.value = list
+                _candleFeedSource.value = source
+            }
         }
     }
 

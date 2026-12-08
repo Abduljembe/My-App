@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -20,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +36,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
@@ -58,10 +63,74 @@ import com.example.ui.theme.TextSecondary
 import java.text.NumberFormat
 import java.util.Locale
 
+data class SafeTtsController(
+    val isReady: Boolean,
+    val speak: (String, String) -> Unit
+)
+
+@Composable
+fun rememberSafeTts(): SafeTtsController {
+    val appContext = LocalContext.current.applicationContext
+    var ttsReady by remember { mutableStateOf(false) }
+    var ttsInstance by remember { mutableStateOf<TextToSpeech?>(null) }
+
+    DisposableEffect(appContext) {
+        var disposed = false
+        val mainHandler = Handler(Looper.getMainLooper())
+        var engine: TextToSpeech? = null
+        try {
+            engine = TextToSpeech(appContext) { status ->
+                if (!disposed && status == TextToSpeech.SUCCESS) {
+                    mainHandler.post {
+                        if (!disposed) {
+                            runCatching { engine?.language = Locale.US }
+                            ttsReady = true
+                        }
+                    }
+                }
+            }
+            ttsInstance = engine
+        } catch (_: Throwable) {
+            ttsReady = false
+            ttsInstance = null
+        }
+
+        onDispose {
+            disposed = true
+            ttsReady = false
+            val toClose = engine ?: ttsInstance
+            ttsInstance = null
+            runCatching { toClose?.stop() }
+            runCatching { toClose?.shutdown() }
+        }
+    }
+
+    return remember(ttsReady, ttsInstance) {
+        SafeTtsController(
+            isReady = ttsReady,
+            speak = { text, utteranceId ->
+                if (ttsReady && text.isNotBlank()) {
+                    runCatching {
+                        ttsInstance?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                    }
+                }
+            }
+        )
+    }
+}
+
+fun formatFixed(value: Double, decimals: Int = 2): String {
+    if (!value.isFinite()) return "--"
+    val safeDecimals = decimals.coerceIn(0, 8)
+    return String.format(Locale.US, "%.${safeDecimals}f", value)
+}
+
 fun formatCurrency(amount: Double, currencyCode: String = "KES", decimals: Int = 0): String {
+    val safeAmount = if (amount.isFinite()) amount else 0.0
+    val safeDecimals = decimals.coerceIn(0, 8)
     val formatter = NumberFormat.getNumberInstance(Locale.US).apply {
-        minimumFractionDigits = decimals
-        maximumFractionDigits = decimals
+        minimumFractionDigits = safeDecimals
+        maximumFractionDigits = safeDecimals
     }
     val prefix = when (currencyCode) {
         "KES" -> "KES "
@@ -72,16 +141,18 @@ fun formatCurrency(amount: Double, currencyCode: String = "KES", decimals: Int =
         "UGX" -> "UGX "
         else -> "$currencyCode "
     }
-    val sign = if (amount < 0) "-" else ""
-    return "$sign$prefix${formatter.format(kotlin.math.abs(amount))}"
+    val sign = if (safeAmount < 0) "-" else ""
+    return "$sign$prefix${formatter.format(kotlin.math.abs(safeAmount))}"
 }
 
 fun convertFromKes(amountKes: Double, targetCurrency: String, fxRatesFromUsd: Map<String, Double>): Double {
+    if (!amountKes.isFinite()) return 0.0
     if (targetCurrency == "KES") return amountKes
-    val kesPerUsd = fxRatesFromUsd["KES"] ?: 129.45
+    val kesPerUsd = (fxRatesFromUsd["KES"] ?: 129.45).takeIf { it.isFinite() && it > 0.0 } ?: 129.45
     val usd = amountKes / kesPerUsd
-    val targetPerUsd = fxRatesFromUsd[targetCurrency] ?: 1.0
-    return usd * targetPerUsd
+    val targetPerUsd = (fxRatesFromUsd[targetCurrency] ?: 1.0).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+    val converted = usd * targetPerUsd
+    return if (converted.isFinite()) converted else 0.0
 }
 
 @Composable
@@ -240,7 +311,18 @@ fun CandlestickSmcChart(
     decimals: Int,
     modifier: Modifier = Modifier
 ) {
-    if (candles.isEmpty()) {
+    val safeDecimals = decimals.coerceIn(0, 8)
+    val visible = remember(candles) {
+        candles
+            .filter {
+                it.open.isFinite() && it.high.isFinite() &&
+                    it.low.isFinite() && it.close.isFinite() &&
+                    it.high >= it.low
+            }
+            .takeLast(44)
+    }
+
+    if (visible.isEmpty()) {
         NestedWell(modifier = modifier.height(210.dp)) {
             Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
                 Text("Awaiting live OHLCV candles…", color = TextSecondary)
@@ -249,7 +331,6 @@ fun CandlestickSmcChart(
         return
     }
 
-    val visible = candles.takeLast(44)
     var inspectedIndex by remember(visible) { mutableStateOf<Int?>(null) }
     val activeCandle = inspectedIndex?.let { visible.getOrNull(it) } ?: visible.last()
 
@@ -266,12 +347,12 @@ fun CandlestickSmcChart(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             TabularText(
-                text = "O ${"%.${decimals}f".format(activeCandle.open)}  H ${"%.${decimals}f".format(activeCandle.high)}",
+                text = "O ${formatFixed(activeCandle.open, safeDecimals)}  H ${formatFixed(activeCandle.high, safeDecimals)}",
                 fontSize = 11.sp,
                 color = TextSecondary
             )
             TabularText(
-                text = "L ${"%.${decimals}f".format(activeCandle.low)}  C ${"%.${decimals}f".format(activeCandle.close)}",
+                text = "L ${formatFixed(activeCandle.low, safeDecimals)}  C ${formatFixed(activeCandle.close, safeDecimals)}",
                 fontSize = 11.sp,
                 color = if (activeCandle.close >= activeCandle.open) BullishGreen else BearishRed
             )
@@ -284,21 +365,29 @@ fun CandlestickSmcChart(
                 .height(190.dp)
                 .pointerInput(visible) {
                     detectTapGestures { offset ->
+                        if (size.width <= 0 || visible.isEmpty()) return@detectTapGestures
                         val step = size.width.toFloat() / visible.size.coerceAtLeast(1)
                         val idx = (offset.x / step).toInt().coerceIn(0, visible.lastIndex)
                         inspectedIndex = idx
                     }
                 }
         ) {
-            val allLows = visible.map { it.low } + listOf(stopLoss, tp1, tp2, entryPrice)
-            val allHighs = visible.map { it.high } + listOf(stopLoss, tp1, tp2, entryPrice)
-            val minP = (allLows.minOrNull() ?: 0.0) * 0.9994
-            val maxP = (allHighs.maxOrNull() ?: 1.0) * 1.0006
-            val span = (maxP - minP).coerceAtLeast(1e-6)
+            if (size.width <= 1f || size.height <= 1f) return@Canvas
+
+            val finiteLevels = listOf(stopLoss, tp1, tp2, entryPrice).filter { it.isFinite() && it > 0.0 }
+            val allLows = visible.map { it.low } + finiteLevels
+            val allHighs = visible.map { it.high } + finiteLevels
+            val rawMin = allLows.minOrNull() ?: 0.0
+            val rawMax = allHighs.maxOrNull() ?: (rawMin + 1.0)
+            val minP = rawMin * 0.9994
+            val maxP = rawMax * 1.0006
+            val span = (maxP - minP).takeIf { it.isFinite() && it > 1e-9 } ?: 1.0
 
             fun yFor(price: Double): Float {
-                val norm = ((price - minP) / span).toFloat().coerceIn(0f, 1f)
-                return size.height * (1f - norm)
+                if (!price.isFinite()) return size.height * 0.5f
+                val norm = ((price - minP) / span).toFloat()
+                if (!norm.isFinite()) return size.height * 0.5f
+                return size.height * (1f - norm.coerceIn(0f, 1f))
             }
 
             // Subtle institutional price grid
@@ -314,10 +403,11 @@ fun CandlestickSmcChart(
 
             // Order Block & FVG zones
             smcZones.forEach { zone ->
+                if (!zone.topPrice.isFinite() || !zone.bottomPrice.isFinite()) return@forEach
                 val topY = yFor(zone.topPrice)
                 val botY = yFor(zone.bottomPrice)
                 val rectTop = minOf(topY, botY)
-                val rectHeight = kotlin.math.abs(botY - topY).coerceAtLeast(6f)
+                val rectHeight = kotlin.math.abs(botY - topY).coerceIn(6f, size.height)
                 val zoneColor = if (zone.bullish) BullishGreen else BearishRed
                 drawRect(
                     color = zoneColor.copy(alpha = if (zone.kind == "FVG") 0.14f else 0.10f),
@@ -328,10 +418,18 @@ fun CandlestickSmcChart(
 
             // Entry / SL / TP1 / TP2 dashed lines
             val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-            drawLine(InfoCyan, Offset(0f, yFor(entryPrice)), Offset(size.width, yFor(entryPrice)), 2f, pathEffect = dash)
-            drawLine(BearishRed, Offset(0f, yFor(stopLoss)), Offset(size.width, yFor(stopLoss)), 2f, pathEffect = dash)
-            drawLine(BullishGreen, Offset(0f, yFor(tp1)), Offset(size.width, yFor(tp1)), 2f, pathEffect = dash)
-            drawLine(ElectricTeal, Offset(0f, yFor(tp2)), Offset(size.width, yFor(tp2)), 2f, pathEffect = dash)
+            if (entryPrice.isFinite()) {
+                drawLine(InfoCyan, Offset(0f, yFor(entryPrice)), Offset(size.width, yFor(entryPrice)), 2f, pathEffect = dash)
+            }
+            if (stopLoss.isFinite()) {
+                drawLine(BearishRed, Offset(0f, yFor(stopLoss)), Offset(size.width, yFor(stopLoss)), 2f, pathEffect = dash)
+            }
+            if (tp1.isFinite()) {
+                drawLine(BullishGreen, Offset(0f, yFor(tp1)), Offset(size.width, yFor(tp1)), 2f, pathEffect = dash)
+            }
+            if (tp2.isFinite()) {
+                drawLine(ElectricTeal, Offset(0f, yFor(tp2)), Offset(size.width, yFor(tp2)), 2f, pathEffect = dash)
+            }
 
             // Candlesticks
             val stepX = size.width / visible.size.coerceAtLeast(1)
@@ -370,10 +468,10 @@ fun CandlestickSmcChart(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            TabularText("SL ${"%.${decimals}f".format(stopLoss)}", fontSize = 10.sp, color = BearishRed)
-            TabularText("ENTRY ${"%.${decimals}f".format(entryPrice)}", fontSize = 10.sp, color = InfoCyan)
-            TabularText("TP1 ${"%.${decimals}f".format(tp1)}", fontSize = 10.sp, color = BullishGreen)
-            TabularText("TP2 ${"%.${decimals}f".format(tp2)}", fontSize = 10.sp, color = ElectricTeal)
+            TabularText("SL ${formatFixed(stopLoss, safeDecimals)}", fontSize = 10.sp, color = BearishRed)
+            TabularText("ENTRY ${formatFixed(entryPrice, safeDecimals)}", fontSize = 10.sp, color = InfoCyan)
+            TabularText("TP1 ${formatFixed(tp1, safeDecimals)}", fontSize = 10.sp, color = BullishGreen)
+            TabularText("TP2 ${formatFixed(tp2, safeDecimals)}", fontSize = 10.sp, color = ElectricTeal)
         }
     }
 }

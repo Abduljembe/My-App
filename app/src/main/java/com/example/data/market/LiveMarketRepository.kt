@@ -95,7 +95,6 @@ class LiveMarketRepository {
     )
 
     private val tvForexTickers = mapOf(
-        "OANDA:XAUUSD" to "XAU/USD",
         "FX:EURUSD" to "EUR/USD",
         "FX:GBPUSD" to "GBP/USD",
         "FX:USDJPY" to "USD/JPY",
@@ -108,6 +107,8 @@ class LiveMarketRepository {
     )
 
     private val tvCfdTickers = mapOf(
+        "OANDA:XAUUSD" to "XAU/USD",
+        "TVC:GOLD" to "XAU/USD",
         "PEPPERSTONE:NAS100" to "NAS100",
         "CAPITALCOM:US100" to "NAS100",
         "TVC:NDX" to "NAS100",
@@ -201,8 +202,8 @@ class LiveMarketRepository {
 
                         val livePrice = binanceTick?.first ?: if (fxLive) erPrice else null
                         val liveChangePct = binanceTick?.second ?: 0.0
-                        val isLive = livePrice != null && livePrice > 0.0
-                        val price = if (isLive) livePrice!! else fallbackPrice
+                        val isLive = livePrice != null && livePrice.isFinite() && livePrice > 0.0
+                        val price = if (isLive) livePrice else fallbackPrice
                         val spread = spreadFor(price, decimals)
                         val sourceName = when {
                             binanceTick != null -> "Binance Spot 24h"
@@ -470,7 +471,8 @@ class LiveMarketRepository {
                         val c = closes.optFinite(i) ?: continue
                         if (o <= 0 || h <= 0 || l <= 0 || c <= 0) continue
                         val v = volumes?.optFinite(i) ?: 0.0
-                        add(OhlcvCandle(timestamps.getLong(i) * 1000L, o, h, l, c, v))
+                        val ts = timestamps.optLong(i, 0L)
+                        if (ts > 0L) add(OhlcvCandle(ts * 1000L, o, h, l, c, v))
                     }
                 }
                 if (timeframe == "4H" && rawCandles.size >= 8) {
@@ -564,17 +566,16 @@ class LiveMarketRepository {
                 val arr = JSONArray(resp.body?.string().orEmpty())
                 buildList {
                     for (i in 0 until arr.length()) {
-                        val row = arr.getJSONArray(i)
-                        add(
-                            OhlcvCandle(
-                                timestampMs = row.getLong(0),
-                                open = row.getString(1).toDouble(),
-                                high = row.getString(2).toDouble(),
-                                low = row.getString(3).toDouble(),
-                                close = row.getString(4).toDouble(),
-                                volume = row.getString(5).toDouble()
-                            )
-                        )
+                        val row = arr.optJSONArray(i) ?: continue
+                        val ts = row.optLong(0, 0L)
+                        val o = row.optString(1).toDoubleOrNull() ?: continue
+                        val h = row.optString(2).toDoubleOrNull() ?: continue
+                        val l = row.optString(3).toDoubleOrNull() ?: continue
+                        val c = row.optString(4).toDoubleOrNull() ?: continue
+                        val v = row.optString(5).toDoubleOrNull() ?: 0.0
+                        if (o.isFinite() && h.isFinite() && l.isFinite() && c.isFinite() && o > 0 && h > 0 && l > 0 && c > 0) {
+                            add(OhlcvCandle(ts, o, h, l, c, if (v.isFinite()) v else 0.0))
+                        }
                     }
                 }
             }

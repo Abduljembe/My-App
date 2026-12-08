@@ -117,8 +117,9 @@ object SignalEngine {
             SignalGrade.C -> 52
         }
 
-        val entry = quote.last
-        val slDistance = maxOf(atr * 1.45, entry * 0.0012)
+        val entry = if (quote.last.isFinite() && quote.last > 0.0) quote.last else 1.0
+        val safeAtr = if (atr.isFinite() && atr > 0.0) atr else entry * 0.004
+        val slDistance = maxOf(safeAtr * 1.45, entry * 0.0012)
         val stopLoss = if (isBullish) entry - slDistance else entry + slDistance
         val tp1 = if (isBullish) entry + slDistance * 1.6 else entry - slDistance * 1.6
         val rrRatio = minOf(5.0, if (grade == SignalGrade.A_PLUS) 3.2 else 2.5)
@@ -348,13 +349,17 @@ object SignalEngine {
     }
 
     private fun computeBollinger(closes: List<Double>, period: Int): Pair<Double, Double> {
-        val slice = closes.takeLast(period)
+        val slice = closes.takeLast(period).filter { it.isFinite() }
         if (slice.isEmpty()) return 0.0 to 0.0
         val mean = slice.average()
-        val variance = slice.map { (it - mean) * (it - mean) }.average()
+        val variance = slice.map { (it - mean) * (it - mean) }.average().coerceAtLeast(0.0)
         val std = sqrt(variance)
         return (mean + 2.0 * std) to (mean - 2.0 * std)
     }
 
-    fun formatPrice(price: Double, decimals: Int): String = "%.${decimals}f".format(price)
+    fun formatPrice(price: Double, decimals: Int): String {
+        val safeDec = decimals.coerceIn(0, 8)
+        val safeVal = if (price.isFinite()) price else 0.0
+        return "%.${safeDec}f".format(java.util.Locale.US, safeVal)
+    }
 }

@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.os.Build
 import android.provider.MediaStore
-import android.speech.tts.TextToSpeech
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,7 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -47,7 +46,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,7 +63,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
@@ -74,6 +71,7 @@ import com.example.ui.components.CockpitCard
 import com.example.ui.components.NestedWell
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.TabularText
+import com.example.ui.components.rememberSafeTts
 import com.example.ui.theme.BearishRed
 import com.example.ui.theme.BullishGreen
 import com.example.ui.theme.CockpitCanvas
@@ -86,7 +84,6 @@ import com.example.viewmodel.AiCopilotViewModel
 import com.example.viewmodel.AiTaskState
 import com.example.viewmodel.CockpitViewModel
 import com.example.viewmodel.DataUiState
-import java.util.Locale
 
 @Composable
 fun ToolsCopilotScreen(
@@ -140,21 +137,7 @@ private fun JarvisCopilotTab(
     val selectedPair by viewModel.selectedPair.collectAsStateWithLifecycle()
 
     var input by remember { mutableStateOf("") }
-    val context = LocalContext.current
-    var ttsReady by remember { mutableStateOf(false) }
-    val tts = remember {
-        var instance: TextToSpeech? = null
-        instance = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                instance?.language = Locale.US
-                ttsReady = true
-            }
-        }
-        instance
-    }
-    DisposableEffect(Unit) {
-        onDispose { tts.stop(); tts.shutdown() }
-    }
+    val tts = rememberSafeTts()
 
     val contextSnapshot = "Net Worth: KES ${metrics.netWorth.toInt()}, Safe-to-Spend Today: KES ${metrics.dailySafeToSpend.toInt()}, " +
         "Open Trades: ${metrics.openPositionsCount}, Floating PnL: USD ${metrics.floatingPnlUsd.toInt()}, Active Pair: $selectedPair"
@@ -198,7 +181,7 @@ private fun JarvisCopilotTab(
                 }
             }
 
-            items(chatHistory) { turn ->
+            itemsIndexed(chatHistory, key = { idx, _ -> "chat_$idx" }) { idx, turn ->
                 CockpitCard(
                     borderColor = if (turn.isUser) InfoCyan.copy(alpha = 0.4f) else ElectricTeal.copy(alpha = 0.4f)
                 ) {
@@ -212,9 +195,9 @@ private fun JarvisCopilotTab(
                             fontWeight = FontWeight.Bold,
                             color = if (turn.isUser) InfoCyan else ElectricTeal
                         )
-                        if (!turn.isUser && ttsReady) {
+                        if (!turn.isUser && tts.isReady) {
                             IconButton(onClick = {
-                                tts.speak(turn.text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+                                tts.speak(turn.text, "jarvis_reply_$idx")
                             }) {
                                 Icon(Icons.Filled.RecordVoiceOver, contentDescription = "Read reply aloud", tint = ElectricTeal, modifier = Modifier.size(18.dp))
                             }
@@ -293,17 +276,29 @@ private fun ChartScreenshotTab(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val src = ImageDecoder.createSource(context.contentResolver, uri)
-                ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
-                    decoder.isMutableRequired = true
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val src = ImageDecoder.createSource(context.contentResolver, uri)
+                    ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.isMutableRequired = true
+                        val maxDim = maxOf(info.size.width, info.size.height)
+                        if (maxDim > 1280) {
+                            decoder.setTargetSampleSize((maxDim / 1280).coerceAtLeast(1))
+                        }
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
                 }
-            } else {
-                @Suppress("DEPRECATION")
-                MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+            }.onSuccess { bitmap ->
+                pickedBitmap = bitmap
+                aiViewModel.analyzeChartScreenshot(bitmap, selectedPair)
+            }.onFailure { err ->
+                aiViewModel.reportScreenshotError(
+                    err.localizedMessage ?: "Unable to decode selected chart image."
+                )
             }
-            pickedBitmap = bitmap
-            aiViewModel.analyzeChartScreenshot(bitmap, selectedPair)
         }
     }
 
@@ -335,10 +330,10 @@ private fun ChartScreenshotTab(
             }
         }
 
-        if (pickedBitmap != null) {
+        pickedBitmap?.let { bmp ->
             item {
                 Image(
-                    bitmap = pickedBitmap!!.asImageBitmap(),
+                    bitmap = bmp.asImageBitmap(),
                     contentDescription = "Selected trading chart screenshot",
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier
@@ -398,7 +393,7 @@ private fun SettingsVaultTab(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
+    val credentialManager = remember(context) { runCatching { CredentialManager.create(context) }.getOrNull() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
